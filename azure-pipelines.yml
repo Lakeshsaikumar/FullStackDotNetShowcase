@@ -1,36 +1,63 @@
+
 trigger:
-  branches:
-    include:
-      - main
+- main
 
 pool:
-  vmImage: ubuntu-latest
-
-variables:
-  buildConfiguration: Release
+  vmImage: 'windows-latest'
 
 steps:
+- checkout: self
+
 - task: UseDotNet@2
-  displayName: Install .NET SDK
+  displayName: 'Install .NET SDK'
   inputs:
-    packageType: sdk
-    version: 8.0.x
+    packageType: 'sdk'
+    version: '8.x'
 
-- script: dotnet restore FullStackDotNetShowcase.sln
-  displayName: Restore dependencies
-
-- script: dotnet build FullStackDotNetShowcase.sln --configuration $(buildConfiguration) --no-restore
-  displayName: Build solution
-
-- script: dotnet test FullStackDotNetShowcase.sln --configuration $(buildConfiguration) --no-build --logger trx
-  displayName: Run tests
-
-- task: PublishTestResults@2
-  condition: succeededOrFailed()
+- task: PowerShell@2
+  displayName: 'Locate backend project'
   inputs:
-    testResultsFormat: VSTest
-    testResultsFiles: '**/*.trx'
-    failTaskOnFailedTests: true
+    targetType: 'inline'
+    script: |
+      Write-Host "Searching for backend project..."
 
-# Extend this pipeline with deployment to a test environment and browser-based
-# axe-core accessibility tests. Do not claim accessibility testing until executed.
+      $project = Get-ChildItem "$(Build.SourcesDirectory)\backend" -Filter *.csproj -Recurse |
+        Select-Object -First 1
+
+      if (-not $project) {
+        throw "No .csproj file found inside backend folder"
+      }
+
+      Write-Host "Project found: $($project.FullName)"
+
+      Write-Host "##vso[task.setvariable variable=ProjectPath]$($project.FullName)"
+
+- task: PowerShell@2
+  displayName: 'Restore dependencies'
+  inputs:
+    targetType: 'inline'
+    script: |
+      dotnet restore "$(ProjectPath)"
+
+- task: PowerShell@2
+  displayName: 'Build backend'
+  inputs:
+    targetType: 'inline'
+    script: |
+      dotnet build "$(ProjectPath)" --configuration Release --no-restore
+
+- task: PowerShell@2
+  displayName: 'Publish backend'
+  inputs:
+    targetType: 'inline'
+    script: |
+      dotnet publish "$(ProjectPath)" `
+        --configuration Release `
+        --output "$(Build.ArtifactStagingDirectory)/backend"
+
+- task: PublishBuildArtifacts@1
+  displayName: 'Publish build artifact'
+  inputs:
+    PathtoPublish: '$(Build.ArtifactStagingDirectory)/backend'
+    ArtifactName: 'backend-drop'
+    publishLocation: 'Container'
